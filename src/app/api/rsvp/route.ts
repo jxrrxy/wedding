@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import type { GuestStatus, RSVPSubmission, RSVPSubmitAction } from "@/types";
+import type { RSVPStatus, RSVPSubmission, RSVPSubmitAction } from "@/types";
 
 type GoogleScriptResponse = {
   ok?: boolean;
@@ -7,14 +7,10 @@ type GoogleScriptResponse = {
   error?: string;
 };
 
-const statusLabels: Record<GuestStatus, string> = {
-  coming: "Приду",
-  "not-coming": "Не смогу присутствовать",
-  remind: "Напомнить ближе к дате"
-};
+const rsvpStatuses: RSVPStatus[] = ["Приду", "Не смогу присутствовать", "Напомнить ближе к дате"];
 
-function isGuestStatus(value: unknown): value is GuestStatus {
-  return value === "coming" || value === "not-coming" || value === "remind";
+function isRSVPStatus(value: unknown): value is RSVPStatus {
+  return typeof value === "string" && rsvpStatuses.includes(value as RSVPStatus);
 }
 
 function getRequiredString(record: Record<string, unknown>, key: keyof RSVPSubmission): string | null {
@@ -35,7 +31,7 @@ function parseSubmission(value: unknown): RSVPSubmission | null {
   const sourceUrl = getRequiredString(record, "sourceUrl") ?? "";
   const status = record.status;
 
-  if (!fullName || !phone || !responseDate || !isGuestStatus(status)) {
+  if (!fullName || !phone || !responseDate || !isRSVPStatus(status)) {
     return null;
   }
 
@@ -77,10 +73,7 @@ export async function POST(request: Request) {
   }
 
   const webhookUrl = process.env.GOOGLE_SCRIPT_URL ?? process.env.NEXT_PUBLIC_GOOGLE_SCRIPT_URL;
-  const sheetsPayload = {
-    ...payload,
-    status: statusLabels[payload.status]
-  };
+  const sheetsPayload = payload;
 
   if (!webhookUrl) {
     console.info("RSVP saved locally. Connect Google Sheets webhook to persist it.", sheetsPayload);

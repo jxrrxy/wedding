@@ -1,52 +1,141 @@
 "use client";
 
 import { Check, Clock3, Heart, Loader2, X } from "lucide-react";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { wedding } from "@/data/wedding";
-import { findGuestById, getGuestFromUrl } from "@/lib/guests";
-import { submitRSVP } from "@/lib/googleSheets";
-import type { GuestStatus } from "@/types";
+import {
+  getGoogleSheetsConfigError,
+  getGuestById,
+  hasGoogleSheetsConfig,
+  submitRSVP
+} from "@/lib/googleSheets";
+import type { Guest, RSVPStatus } from "@/types";
 
 type RSVPFormProps = {
   initialGuestId?: string;
 };
 
+const rsvpStatuses: RSVPStatus[] = ["Приду", "Не смогу присутствовать", "Напомнить ближе к дате"];
+
 const statusOptions: Array<{
-  value: GuestStatus;
+  value: RSVPStatus;
   label: string;
   icon: typeof Check;
 }> = [
-  { value: "coming", label: "Приду", icon: Check },
-  { value: "not-coming", label: "Не смогу присутствовать", icon: X },
-  { value: "remind", label: "Напомнить ближе к дате", icon: Clock3 }
+  { value: "Приду", label: "Приду", icon: Check },
+  { value: "Не смогу присутствовать", label: "Не смогу присутствовать", icon: X },
+  { value: "Напомнить ближе к дате", label: "Напомнить ближе к дате", icon: Clock3 }
 ];
 
-const successText = {
-  created: "Спасибо, ваш ответ сохранен",
-  updated: "Спасибо, ваш ответ обновлен"
-} as const;
+const successMessages: Record<RSVPStatus, string> = {
+  "Приду": "Спасибо, ваш ответ сохранен. Будем рады видеть вас!",
+  "Не смогу присутствовать": "Спасибо, ваш ответ сохранен.",
+  "Напомнить ближе к дате": "Спасибо, мы напомним вам ближе к дате."
+};
+
+function getGuestIdFromUrl(initialGuestId?: string): string {
+  const serverGuestId = initialGuestId?.trim();
+
+  if (serverGuestId) {
+    return serverGuestId;
+  }
+
+  if (typeof window === "undefined") {
+    return "";
+  }
+
+  return new URLSearchParams(window.location.search).get("guest")?.trim() ?? "";
+}
+
+function isRSVPStatus(value?: string): value is RSVPStatus {
+  return rsvpStatuses.includes(value as RSVPStatus);
+}
 
 export function RSVPForm({ initialGuestId }: RSVPFormProps) {
-  const matchedGuest = useMemo(
-    () => (initialGuestId ? findGuestById(initialGuestId) : getGuestFromUrl()),
-    [initialGuestId]
-  );
-
-  const [fullName, setFullName] = useState(matchedGuest?.fullName ?? "");
-  const [phone, setPhone] = useState(matchedGuest?.phone ?? "");
-  const [status, setStatus] = useState<GuestStatus>("coming");
+  const isGoogleSheetsConfigured = hasGoogleSheetsConfig();
+  const initialUrlGuestId = getGuestIdFromUrl(initialGuestId);
+  const initialError = isGoogleSheetsConfigured ? "" : getGoogleSheetsConfigError();
+  const [guest, setGuest] = useState<Guest | null>(null);
+  const [guestId, setGuestId] = useState(initialUrlGuestId);
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [status, setStatus] = useState<RSVPStatus | "">("");
+  const [currentGuestStatus, setCurrentGuestStatus] = useState("");
+  const [isGuestLoading, setIsGuestLoading] = useState(Boolean(isGoogleSheetsConfigured && initialUrlGuestId));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
+
+  useEffect(() => {
+    let isCancelled = false;
+    const urlGuestId = getGuestIdFromUrl(initialGuestId);
+
+    if (!isGoogleSheetsConfigured) {
+      return;
+    }
+
+    if (!urlGuestId) {
+      return;
+    }
+
+    getGuestById(urlGuestId)
+      .then((foundGuest) => {
+        if (isCancelled) {
+          return;
+        }
+
+        if (!foundGuest) {
+          setGuest(null);
+          setGuestId("");
+          return;
+        }
+
+        setGuest(foundGuest);
+        setGuestId(foundGuest.guestId);
+        setFullName(foundGuest.fullName);
+        setPhone(foundGuest.phone);
+
+        if (foundGuest.status) {
+          setCurrentGuestStatus(foundGuest.status);
+        }
+
+        if (isRSVPStatus(foundGuest.status)) {
+          setStatus(foundGuest.status);
+        }
+      })
+      .catch((fetchError) => {
+        if (isCancelled) {
+          return;
+        }
+
+        console.error(fetchError);
+        setGuest(null);
+        setGuestId("");
+        setError("Не удалось загрузить данные гостя. Можно заполнить форму вручную.");
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setIsGuestLoading(false);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [initialGuestId, isGoogleSheetsConfigured]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (isSubmitting) {
+      return;
+    }
 
     const trimmedName = fullName.trim();
     const trimmedPhone = phone.trim();
 
     if (!trimmedName) {
-      setError("Введите имя гостя");
+      setError("Введите ФИО");
       return;
     }
 
@@ -64,23 +153,29 @@ export function RSVPForm({ initialGuestId }: RSVPFormProps) {
     setError("");
     setMessage("");
 
-    const result = await submitRSVP({
-      fullName: trimmedName,
-      phone: trimmedPhone,
-      status,
-      guestId: matchedGuest?.id ?? "",
-      responseDate: new Date().toLocaleString("ru-RU"),
-      sourceUrl: window.location.href
-    });
+    try {
+      const result = await submitRSVP({
+        fullName: trimmedName,
+        phone: trimmedPhone,
+        status,
+        guestId,
+        responseDate: new Date().toLocaleString("ru-RU"),
+        sourceUrl: window.location.href
+      });
 
-    setIsSubmitting(false);
+      if (!result.success) {
+        setError(result.error ?? "Не удалось сохранить ответ.");
+        return;
+      }
 
-    if (!result.ok) {
-      setError(result.error ?? "Не удалось сохранить ответ");
-      return;
+      setCurrentGuestStatus(status);
+      setMessage(successMessages[status]);
+    } catch (submitError) {
+      console.error(submitError);
+      setError(submitError instanceof Error ? submitError.message : "Не удалось отправить ответ.");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setMessage(successText[result.action ?? "created"]);
   }
 
   return (
@@ -91,11 +186,25 @@ export function RSVPForm({ initialGuestId }: RSVPFormProps) {
           <p className="section-kicker">RSVP</p>
           <h2 className="section-title">{wedding.copy.rsvpTitle}</h2>
           <p className="section-copy mt-5 max-w-lg">{wedding.copy.rsvpText}</p>
-          {matchedGuest ? (
+
+          {isGuestLoading ? (
+            <div className="mt-7 inline-flex items-center gap-2 rounded-full border border-champagne/30 bg-milk/80 px-4 py-2 text-sm text-rosewood shadow-[0_12px_40px_rgba(111,75,72,0.08)]">
+              <Loader2 className="animate-spin" size={16} />
+              Загружаем данные гостя
+            </div>
+          ) : null}
+
+          {guest ? (
             <div className="mt-7 inline-flex items-center gap-2 rounded-full border border-champagne/30 bg-milk/80 px-4 py-2 text-sm text-rosewood shadow-[0_12px_40px_rgba(111,75,72,0.08)]">
               <Heart size={16} />
-              {matchedGuest.fullName}, будем рады видеть вас на нашей свадьбе
+              {guest.fullName}, будем рады видеть вас на нашей свадьбе
             </div>
+          ) : null}
+
+          {currentGuestStatus ? (
+            <p className="mt-4 max-w-md rounded-[18px] border border-sage/25 bg-sage/10 px-4 py-3 text-sm leading-6 text-ink">
+              Ваш текущий ответ: {currentGuestStatus}
+            </p>
           ) : null}
         </div>
 
@@ -111,13 +220,13 @@ export function RSVPForm({ initialGuestId }: RSVPFormProps) {
           </div>
 
           <label className="relative block">
-            <span className="text-xs uppercase tracking-[0.22em] text-champagne">Имя гостя</span>
+            <span className="text-xs uppercase tracking-[0.22em] text-champagne">ФИО</span>
             <input
               value={fullName}
               onChange={(event) => setFullName(event.target.value)}
               required
               className="focus-ring mt-2 h-14 w-full rounded-[18px] border border-champagne/25 bg-white/72 px-4 text-base text-ink outline-none transition focus:border-rosewood/50 focus:bg-white"
-              placeholder="Введите имя"
+              placeholder="Введите ФИО"
             />
           </label>
 
@@ -149,6 +258,7 @@ export function RSVPForm({ initialGuestId }: RSVPFormProps) {
                         ? "border-rosewood bg-rosewood text-milk shadow-premium"
                         : "border-champagne/25 bg-white/68 text-ink hover:-translate-y-0.5 hover:border-rosewood/45 hover:bg-white"
                     }`}
+                    aria-pressed={active}
                   >
                     <span className="inline-flex items-center justify-center gap-2">
                       <Icon size={17} />
@@ -162,7 +272,7 @@ export function RSVPForm({ initialGuestId }: RSVPFormProps) {
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isGuestLoading}
             className="focus-ring relative mt-8 inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-full bg-ink px-6 text-sm font-medium text-milk shadow-premium transition duration-300 hover:-translate-y-0.5 hover:bg-rosewood disabled:cursor-wait disabled:opacity-70"
           >
             {isSubmitting ? <Loader2 className="animate-spin" size={18} /> : <Heart size={18} />}

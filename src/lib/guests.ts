@@ -7,7 +7,7 @@ export function findGuestById(guestId?: string | null): Guest | null {
   }
 
   const normalized = guestId.trim().toLowerCase();
-  return guests.find((guest) => guest.id.toLowerCase() === normalized) ?? null;
+  return guests.find((guest) => guest.guestId.toLowerCase() === normalized) ?? null;
 }
 
 export function getGuestIdFromUrl(search = typeof window !== "undefined" ? window.location.search : ""): string | null {

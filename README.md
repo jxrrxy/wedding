@@ -13,31 +13,28 @@ npm run dev
 
 Wedding content is in `src/data/wedding.ts`: names, date, venue, map links, program, copy and image paths.
 
-Guest links are configured in `src/data/guests.ts`.
+Guest data is loaded from Google Sheets through Apps Script. Do not store the real guest list in frontend code.
 
 Personal links work like:
 
 ```text
-http://localhost:3000?guest=ivan-ivanov
-http://localhost:3000?guest=maria-petrova
-http://localhost:3000?guest=aigerim-sultanova
+http://localhost:3000/?guest=ahilbekov-said
 ```
 
-If a matching guest ID exists in `src/data/guests.ts`, the RSVP form pre-fills the guest full name and phone. If not, the guest enters them manually.
+If Google Sheets returns a matching guest, the RSVP form pre-fills full name and phone. If the `guest` parameter is missing or not found, the guest enters them manually.
 
 Generate personal links in code with:
 
 ```ts
-import { formatPersonalGuestLinks } from "@/lib/personalLinks";
+import { buildGuestLink } from "@/lib/personalLinks";
 
-const links = formatPersonalGuestLinks("http://localhost:3000");
+const link = buildGuestLink("https://wedding-fawn-tau.vercel.app/", "ahilbekov-said");
 ```
 
 Example output:
 
 ```text
-Иван Иванов — http://localhost:3000/?guest=ivan-ivanov
-Мария Петрова — http://localhost:3000/?guest=maria-petrova
+https://wedding-fawn-tau.vercel.app/?guest=ahilbekov-said
 ```
 
 ## Google Sheets RSVP
@@ -45,21 +42,25 @@ Example output:
 Set the Google Apps Script web app URL in `.env.local`:
 
 ```bash
-GOOGLE_SCRIPT_URL=
+NEXT_PUBLIC_GOOGLE_SCRIPT_URL=https://script.google.com/macros/s/PASTE_WEB_APP_ID_HERE/exec
 ```
 
-`NEXT_PUBLIC_GOOGLE_SCRIPT_URL` is also supported for existing deployments, but `GOOGLE_SCRIPT_URL` is preferred because only the Next.js API route needs the webhook URL.
+The browser loads a personal guest with:
 
-The browser submits RSVP data to `/api/rsvp`. The API route sends this payload to Google Apps Script:
+```text
+GET ${NEXT_PUBLIC_GOOGLE_SCRIPT_URL}?action=guest&id=guest-id
+```
+
+The browser submits RSVP data directly to `NEXT_PUBLIC_GOOGLE_SCRIPT_URL`:
 
 ```json
 {
-  "fullName": "Иван Иванов",
+  "fullName": "Ахилбеков Саид",
   "phone": "+7 777 000 00 00",
   "status": "Приду",
-  "guestId": "ivan-ivanov",
+  "guestId": "ahilbekov-said",
   "responseDate": "25.06.2026, 12:40:00",
-  "sourceUrl": "http://localhost:3000/?guest=ivan-ivanov"
+  "sourceUrl": "https://wedding-fawn-tau.vercel.app/?guest=ahilbekov-said"
 }
 ```
 
@@ -77,4 +78,4 @@ Use `google-apps-script/rsvp-webhook.gs` as the Google Apps Script handler. It:
 - creates a new row when `Guest ID` is empty or new;
 - returns `{ "ok": true, "action": "created" }` or `{ "ok": true, "action": "updated" }`.
 
-If the webhook URL is empty, the form stores the latest test response in `localStorage` under `wedding-rsvp-preview`.
+If `NEXT_PUBLIC_GOOGLE_SCRIPT_URL` is empty, the form shows a user-friendly error and logs the missing configuration in the console.

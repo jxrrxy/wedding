@@ -1,4 +1,3 @@
-import { guests } from "@/data/guests";
 import type { Guest } from "@/types";
 
 export type PersonalGuestLink = {
@@ -7,18 +6,16 @@ export type PersonalGuestLink = {
   label: string;
 };
 
-export function createPersonalGuestLink(baseUrl: string, guestId: string): string {
-  const url = new URL(baseUrl);
-  url.searchParams.set("guest", guestId);
-  return url.toString();
+export function buildGuestLink(baseUrl: string, guestId: string): string {
+  const cleanBaseUrl = baseUrl.replace(/\/+$/, "");
+  return `${cleanBaseUrl}/?guest=${encodeURIComponent(guestId)}`;
 }
 
-export function generatePersonalGuestLinks(
-  baseUrl: string,
-  guestList: readonly Guest[] = guests
-): PersonalGuestLink[] {
+export const createPersonalGuestLink = buildGuestLink;
+
+export function generatePersonalGuestLinks(baseUrl: string, guestList: readonly Guest[]): PersonalGuestLink[] {
   return guestList.map((guest) => {
-    const url = createPersonalGuestLink(baseUrl, guest.id);
+    const url = buildGuestLink(baseUrl, guest.guestId);
 
     return {
       guest,
@@ -28,7 +25,7 @@ export function generatePersonalGuestLinks(
   });
 }
 
-export function formatPersonalGuestLinks(baseUrl: string, guestList: readonly Guest[] = guests): string {
+export function formatPersonalGuestLinks(baseUrl: string, guestList: readonly Guest[]): string {
   return generatePersonalGuestLinks(baseUrl, guestList)
     .map(({ label }) => label)
     .join("\n");

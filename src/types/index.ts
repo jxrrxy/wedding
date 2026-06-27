@@ -1,11 +1,13 @@
-export type GuestStatus = "coming" | "not-coming" | "remind";
+export type RSVPStatus = "Приду" | "Не смогу присутствовать" | "Напомнить ближе к дате";
 
 export type RSVPSubmitAction = "created" | "updated";
 
 export type Guest = {
-  id: string;
+  guestId: string;
   fullName: string;
-  phone?: string;
+  phone: string;
+  personalLink?: string;
+  status?: RSVPStatus | string;
 };
 
 export type ProgramItem = {
@@ -26,11 +28,13 @@ export type StoryPhoto = {
   image: string;
 };
 
-export type RSVPSubmission = {
+export type RSVPFormData = {
   fullName: string;
   phone: string;
-  status: GuestStatus;
+  status: RSVPStatus;
   responseDate: string;
   guestId: string;
   sourceUrl: string;
 };
+
+export type RSVPSubmission = RSVPFormData;
